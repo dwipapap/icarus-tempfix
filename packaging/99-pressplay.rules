@@ -1,0 +1,5 @@
+# Press Play Icarus V2 NearLink (wired + wireless dongle)
+# Install to /etc/udev/rules.d/99-pressplay.rules and run:
+#   sudo udevadm control --reload-rules && sudo udevadm trigger
+KERNEL=="hidraw*", ATTRS{idVendor}=="7768", ATTRS{idProduct}=="6d34", MODE="0660", GROUP="input", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="7768", ATTRS{idProduct}=="6434", MODE="0660", GROUP="input", TAG+="uaccess"
