@@ -2,7 +2,7 @@
 
 Cross-OS (Windows 10/11, Linux, macOS) headless user-session daemon fixing the **Press Play Icarus V2 NearLink** (`7768:6434`, FW `1.0.10`) sleep/standby polling-rate drop bug without modifying firmware or requiring root/admin.
 
-> **Temporary workaround:** Once official firmware `>= 1.0.11` ships for both mouse and dongle, `icarus-tempfix` automatically enters passive mode and recommends uninstalling itself.
+> **Temporary workaround:** Once official firmware were updated or provided, `icarus-tempfix` automatically enters passive mode and recommends uninstalling itself.
 
 ## How It Works
 
