@@ -7,6 +7,8 @@ mod linux;
 mod macos;
 #[cfg(target_os = "windows")]
 mod windows;
+#[cfg(target_os = "windows")]
+mod windows_ui;
 
 #[cfg(target_os = "linux")]
 use linux as imp;
@@ -69,6 +71,10 @@ pub fn runtime_dir() -> PathBuf {
     imp::runtime_dir()
 }
 
+pub fn config_dir() -> PathBuf {
+    imp::config_dir()
+}
+
 pub fn install_signal_handler(stop_flag: &'static AtomicBool) {
     imp::install_signal_handler(stop_flag);
 }
@@ -82,6 +88,28 @@ pub fn stop_requested(stop_flag: &AtomicBool) -> bool {
     #[cfg(not(target_os = "windows"))]
     {
         flag
+    }
+}
+
+pub fn reload_requested() -> bool {
+    #[cfg(target_os = "windows")]
+    {
+        imp::is_reload_event_signaled()
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        false
+    }
+}
+
+pub fn fix_now_requested() -> bool {
+    #[cfg(target_os = "windows")]
+    {
+        imp::is_fix_now_event_signaled()
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        false
     }
 }
 
@@ -117,5 +145,5 @@ pub fn attach_parent_console() {
 
 #[cfg(target_os = "windows")]
 pub fn run_windows_wizard() {
-    imp::run_windows_wizard();
+    windows_ui::run_windows_ui();
 }

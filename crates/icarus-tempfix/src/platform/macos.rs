@@ -206,6 +206,10 @@ pub fn runtime_dir() -> PathBuf {
     home_dir().join("Library/Caches/PressPlay/icarus-tempfix")
 }
 
+pub fn config_dir() -> PathBuf {
+    home_dir().join("Library/Application Support/PressPlay/icarus-tempfix")
+}
+
 pub struct SingleInstanceGuard {
     _file: File,
 }
@@ -380,6 +384,7 @@ pub fn uninstall_autostart() -> Result<String, String> {
     }
 
     crate::platform::remove_runtime_files();
+    crate::config_file::remove_config();
 
     let bin_path = installed_bin_path();
     if bin_path.exists() {

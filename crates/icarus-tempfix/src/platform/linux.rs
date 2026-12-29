@@ -345,6 +345,19 @@ pub fn runtime_dir() -> PathBuf {
     PathBuf::from(format!("/tmp/icarus-tempfix-{uid}"))
 }
 
+pub fn config_dir() -> PathBuf {
+    if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME") {
+        if !xdg.is_empty() {
+            return PathBuf::from(xdg).join("icarus-tempfix");
+        }
+    }
+    if let Ok(home) = home_dir() {
+        return home.join(".config/icarus-tempfix");
+    }
+    let uid = unsafe { libc::getuid() };
+    PathBuf::from(format!("/tmp/icarus-tempfix-config-{uid}"))
+}
+
 pub struct SingleInstanceGuard {
     _file: File,
 }
@@ -458,7 +471,7 @@ pub fn install_autostart(no_keepalive: bool, idle_secs: u64) -> Result<String, S
 
     let unit = format!(
         "[Unit]\n\
-Description=Press Play Icarus V2 NearLink Polling-Rate Guard\n\
+Description=Press Play — Icarus V2 NearLink Utility\n\
 After=graphical-session.target\n\
 \n\
 [Service]\n\
@@ -516,6 +529,7 @@ pub fn uninstall_autostart() -> Result<String, String> {
         .status();
 
     crate::platform::remove_runtime_files();
+    crate::config_file::remove_config();
 
     let bin_path = installed_bin_path()?;
     if bin_path.exists() {

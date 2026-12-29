@@ -1,5 +1,6 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod config_file;
 mod hid;
 mod platform;
 mod status_file;
@@ -121,43 +122,49 @@ pub fn probe_dongle_readonly() -> ProbeResult {
 }
 
 fn print_help() {
-    println!(
-        "icarus-tempfix {}\n\
-Cross-OS user-session daemon for Press Play Icarus V2 NearLink (7768:6434).\n\
-\n\
-USAGE:\n\
-    icarus-tempfix <COMMAND> [OPTIONS]\n\
-\n\
-COMMANDS:\n\
-    run         Run the headless background guard daemon\n\
-    status      Show live daemon & read-only dongle status\n\
-    heal-once   Perform one guarded polling-rate toggle heal\n\
-    install     Install user-session autostart (systemd user / LaunchAgent / HKCU Run)\n\
-    uninstall   Stop daemon and remove autostart & installed binary\n\
-\n\
-OPTIONS (run):\n\
-    --idle-secs <N>       Pause keepalive after N seconds idle (default: 180)\n\
-    --keepalive-secs <N>  Keepalive 06 05 interval in seconds (default: 6)\n\
-    --no-keepalive        Auto-heal only mode (0% extra mouse battery drain)\n\
-    --force               Bypass FW <= 1.0.10 version gating\n\
-    --dry-run             Log intended 06 13 02 heal writes without sending them\n\
-    --verbose             Show debug logs\n\
-\n\
-OPTIONS (status):\n\
-    --json                Output status as JSON\n\
-\n\
-OPTIONS (heal-once):\n\
-    --force               Bypass FW <= 1.0.10 version gating\n\
-    --dry-run             Log intended toggle without writing\n\
-\n\
-OPTIONS (install):\n\
-    --no-keepalive        Configure autostart in auto-heal-only mode\n\
-    --idle-secs <N>       Configure idle gate timeout in seconds (default: 180)\n\
-\n\
-FLAGS:\n\
-    -h, --help            Print help\n\
-    -V, --version         Print version",
-        env!("CARGO_PKG_VERSION")
+    print!(
+        r#"Press Play — Icarus V2 NearLink Utility (icarus-tempfix {version})
+Official polling rate stability utility for Press Play Icarus V2 NearLink.
+
+USAGE:
+    icarus-tempfix <COMMAND> [OPTIONS]
+
+COMMANDS:
+    run         Run the background polling-rate stability service
+    status      Show live service and device status
+    fix-now     Perform one guarded polling-rate fix (alias: heal-once)
+    install     Install user-session autostart and persist config.json
+    uninstall   Stop service and remove autostart, config, and installed binary
+
+CONFIGURATION:
+    Persistent settings are stored in config.json (CLI flags override config.json):
+      {cfg_path}
+
+OPTIONS (run):
+    --idle-secs <N>       Pause active polling after N seconds idle (default: 180)
+    --keepalive-secs <N>  Active check interval in seconds (default: 6)
+    --no-keepalive        Battery-saver mode (restore polling rate after sleep only)
+    --force               Bypass firmware version safety gating
+    --dry-run             Log intended fixes without sending writes
+    --verbose             Show debug logs
+
+OPTIONS (status):
+    --json                Output status as JSON
+
+OPTIONS (fix-now):
+    --force               Bypass firmware version safety gating
+    --dry-run             Log intended fix without writing
+
+OPTIONS (install):
+    --no-keepalive        Save battery-saver mode to config.json
+    --idle-secs <N>       Save idle timeout in seconds to config.json
+
+FLAGS:
+    -h, --help            Print help
+    -V, --version         Print version
+"#,
+        version = env!("CARGO_PKG_VERSION"),
+        cfg_path = config_file::config_path().display()
     );
 }
 
@@ -198,7 +205,7 @@ fn main() -> ExitCode {
         }
         "run" => cmd_run(&args[1..]),
         "status" => cmd_status(&args[1..]),
-        "heal-once" => cmd_heal_once(&args[1..]),
+        "fix-now" | "heal-once" => cmd_fix_now(&args[1..]),
         "install" => cmd_install(&args[1..]),
         "uninstall" => cmd_uninstall(),
         other => Err(format!("unknown command: {other}\nRun `icarus-tempfix --help` for usage.")),
@@ -213,31 +220,67 @@ fn main() -> ExitCode {
     }
 }
 
-fn cmd_run(args: &[String]) -> Result<(), String> {
+fn build_run_config(
+    cli_idle_secs: Option<u64>,
+    cli_keepalive_secs: Option<u64>,
+    cli_no_keepalive: bool,
+    force: bool,
+    dry_run: bool,
+) -> GuardConfig {
+    let persisted = config_file::read_config();
     let mut config = GuardConfig::default();
+    config.apply_persisted(&persisted);
+    if let Some(idle) = cli_idle_secs {
+        config.idle_gate_secs = idle;
+    }
+    if let Some(keepalive) = cli_keepalive_secs {
+        config.keepalive_interval_secs = keepalive;
+    }
+    if cli_no_keepalive {
+        config.no_keepalive = true;
+    }
+    config.force = force;
+    config.dry_run = dry_run;
+    config
+}
+
+fn cmd_run(args: &[String]) -> Result<(), String> {
+    let mut cli_idle_secs: Option<u64> = None;
+    let mut cli_keepalive_secs: Option<u64> = None;
+    let mut cli_no_keepalive = false;
+    let mut force = false;
+    let mut dry_run = false;
     let mut verbose = false;
 
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
             "--idle-secs" => {
-                config.idle_gate_secs = parse_u64_arg(args, &mut i, "--idle-secs")?;
+                cli_idle_secs = Some(parse_u64_arg(args, &mut i, "--idle-secs")?);
             }
             "--keepalive-secs" => {
                 let secs = parse_u64_arg(args, &mut i, "--keepalive-secs")?;
                 if secs == 0 {
                     return Err("--keepalive-secs must be >= 1".to_string());
                 }
-                config.keepalive_interval_secs = secs;
+                cli_keepalive_secs = Some(secs);
             }
-            "--no-keepalive" => config.no_keepalive = true,
-            "--force" => config.force = true,
-            "--dry-run" => config.dry_run = true,
+            "--no-keepalive" => cli_no_keepalive = true,
+            "--force" => force = true,
+            "--dry-run" => dry_run = true,
             "--verbose" | "-v" => verbose = true,
             other => return Err(format!("unknown flag for run: {other}")),
         }
         i += 1;
     }
+
+    let config = build_run_config(
+        cli_idle_secs,
+        cli_keepalive_secs,
+        cli_no_keepalive,
+        force,
+        dry_run,
+    );
 
     let _instance = platform::SingleInstanceGuard::acquire()?;
     STOP_FLAG.store(false, Ordering::SeqCst);
@@ -245,7 +288,7 @@ fn cmd_run(args: &[String]) -> Result<(), String> {
 
     let start = Instant::now();
     let pid = std::process::id();
-    let idle_tracker = platform::IdleTracker::new(config.idle_gate_secs);
+    let mut idle_tracker = platform::IdleTracker::new(config.idle_gate_secs);
     let mut sleep_detector = platform::SleepDetector::new();
     let mut sm = GuardStateMachine::new(config.clone());
 
@@ -268,20 +311,49 @@ fn cmd_run(args: &[String]) -> Result<(), String> {
     let mut last_hotplug_scan: Option<Instant> = None;
     let mut last_open_error: Option<String> = None;
 
-    let flush_status = |sm: &GuardStateMachine| {
-        let snap = sm.snapshot(
-            pid,
-            elapsed_ms(start),
-            now_unix_ms(),
-            idle_tracker.backend_name(),
-        );
+    let flush_status = |sm: &GuardStateMachine, idle_backend: &str| {
+        let snap = sm.snapshot(pid, elapsed_ms(start), now_unix_ms(), idle_backend);
         status_file::write_status(&snap);
     };
 
-    flush_status(&sm);
+    flush_status(&sm, idle_tracker.backend_name());
     let mut last_status_flush = Some(Instant::now());
 
     while !platform::stop_requested(&STOP_FLAG) {
+        if platform::reload_requested() {
+            let new_cfg = build_run_config(
+                cli_idle_secs,
+                cli_keepalive_secs,
+                cli_no_keepalive,
+                force,
+                dry_run,
+            );
+            let idle_changed = new_cfg.idle_gate_secs != sm.config().idle_gate_secs;
+            sm.update_config(new_cfg.clone());
+            if idle_changed {
+                idle_tracker = platform::IdleTracker::new(new_cfg.idle_gate_secs);
+            }
+            log_msg(
+                LogLevel::Info,
+                verbose,
+                &format!(
+                    "reloaded config.json (idle_gate={}s, keepalive={}s, no_keepalive={})",
+                    new_cfg.idle_gate_secs,
+                    new_cfg.keepalive_interval_secs,
+                    new_cfg.no_keepalive
+                ),
+            );
+            flush_status(&sm, idle_tracker.backend_name());
+            last_status_flush = Some(Instant::now());
+        }
+
+        if platform::fix_now_requested() {
+            let actions = sm.trigger_manual_fix(elapsed_ms(start));
+            execute_actions(&mut sm, &mut handle, actions, start, verbose);
+            flush_status(&sm, idle_tracker.backend_name());
+            last_status_flush = Some(Instant::now());
+        }
+
         if sleep_detector.check_resumed() {
             let actions = sm.on_os_resume(elapsed_ms(start));
             execute_actions(
@@ -291,7 +363,7 @@ fn cmd_run(args: &[String]) -> Result<(), String> {
                 start,
                 verbose,
             );
-            flush_status(&sm);
+            flush_status(&sm, idle_tracker.backend_name());
             last_status_flush = Some(Instant::now());
         }
 
@@ -313,7 +385,7 @@ fn cmd_run(args: &[String]) -> Result<(), String> {
                         handle = Some(h);
                         let actions = sm.on_dongle_connected(elapsed_ms(start));
                         execute_actions(&mut sm, &mut handle, actions, start, verbose);
-                        flush_status(&sm);
+                        flush_status(&sm, idle_tracker.backend_name());
                         last_status_flush = Some(Instant::now());
                     }
                     Ok(None) => {
@@ -333,7 +405,7 @@ fn cmd_run(args: &[String]) -> Result<(), String> {
                 .map(|t| t.elapsed() >= STATUS_FLUSH_INTERVAL)
                 .unwrap_or(true);
             if flush_due {
-                flush_status(&sm);
+                flush_status(&sm, idle_tracker.backend_name());
                 last_status_flush = Some(Instant::now());
             }
             continue;
@@ -360,7 +432,7 @@ fn cmd_run(args: &[String]) -> Result<(), String> {
                 let actions = sm.on_dongle_disconnected(elapsed_ms(start));
                 execute_actions(&mut sm, &mut handle, actions, start, verbose);
                 last_hotplug_scan = Some(Instant::now());
-                flush_status(&sm);
+                flush_status(&sm, idle_tracker.backend_name());
                 last_status_flush = Some(Instant::now());
                 continue;
             }
@@ -376,7 +448,7 @@ fn cmd_run(args: &[String]) -> Result<(), String> {
             .map(|t| t.elapsed() >= STATUS_FLUSH_INTERVAL)
             .unwrap_or(true);
         if flush_due {
-            flush_status(&sm);
+            flush_status(&sm, idle_tracker.backend_name());
             last_status_flush = Some(Instant::now());
         }
     }
@@ -702,18 +774,13 @@ fn print_status_snapshot(snap: &StatusSnapshot, alive: bool) {
     }
 }
 
-fn cmd_heal_once(args: &[String]) -> Result<(), String> {
-    let mut force = false;
-    let mut dry_run = false;
+pub enum FixNowOutcome {
+    Fixed { alt_hz: u16, saved_hz: u16 },
+    DryRun { dongle_fw: String, alt_hz: u16, saved_hz: u16 },
+    AlreadyFixed { dongle_fw: String },
+}
 
-    for arg in args {
-        match arg.as_str() {
-            "--force" => force = true,
-            "--dry-run" => dry_run = true,
-            other => return Err(format!("unknown flag for heal-once: {other}")),
-        }
-    }
-
+pub fn run_fix_now_direct(force: bool, dry_run: bool) -> Result<FixNowOutcome, String> {
     let mut api = HidApi::new().map_err(|e| format!("HID initialization failed: {e}"))?;
     let Some(handle) = DongleHandle::open(&mut api)? else {
         return Err("NearLink dongle 7768:6434 not found".to_string());
@@ -729,14 +796,13 @@ fn cmd_heal_once(args: &[String]) -> Result<(), String> {
         match dongle_fw {
             Some(fw) if fw.is_affected() => {}
             Some(fw) if fw.is_fixed() => {
-                println!(
-                    "Dongle FW {fw} is already fixed (>= 1.0.11); skipping heal (use --force to override)."
-                );
-                return Ok(());
+                return Ok(FixNowOutcome::AlreadyFixed {
+                    dongle_fw: fw.to_string(),
+                });
             }
             other => {
                 return Err(format!(
-                    "Refusing heal with unknown/unreadable dongle FW ({other:?}); use --force to override."
+                    "Refusing fix with unknown/unreadable dongle FW ({other:?}); use --force to override."
                 ));
             }
         }
@@ -747,13 +813,13 @@ fn cmd_heal_once(args: &[String]) -> Result<(), String> {
             || matches!(parse_beacon(b), Some(Beacon::Disconnected))
     })?;
     let Some(ms_buf) = ms_opt else {
-        return Err("Timed out waiting for 06 05 mouse status response".to_string());
+        return Err("Timed out waiting for mouse status response".to_string());
     };
     if let Some(Beacon::Disconnected) = parse_beacon(&ms_buf) {
         return Err("Mouse is offline / not connected to the dongle".to_string());
     }
     let Some(status) = parse_mouse_status(&ms_buf) else {
-        return Err("Failed to parse 06 05 mouse status response".to_string());
+        return Err("Failed to parse mouse status response".to_string());
     };
     if !status.online {
         return Err("Mouse reports offline".to_string());
@@ -768,13 +834,13 @@ fn cmd_heal_once(args: &[String]) -> Result<(), String> {
     let alt_hz = rate_idx_to_hz(alt).unwrap_or(0);
 
     if dry_run {
-        println!(
-            "[DRY-RUN] Would heal polling rate on dongle FW {}: {}Hz (idx={alt}) -> wait 50ms -> {}Hz (idx={saved}); no write sent.",
-            dongle_fw.map(|f| f.to_string()).unwrap_or_else(|| "unknown".to_string()),
+        return Ok(FixNowOutcome::DryRun {
+            dongle_fw: dongle_fw
+                .map(|f| f.to_string())
+                .unwrap_or_else(|| "unknown".to_string()),
             alt_hz,
-            saved_hz
-        );
-        return Ok(());
+            saved_hz,
+        });
     }
 
     let _ = handle.transceive(&build_set_polling_rate(alt), 200, |b| {
@@ -785,25 +851,58 @@ fn cmd_heal_once(args: &[String]) -> Result<(), String> {
         b[0] == REPORT_ID && b[1] == 0x13
     })?;
 
-    println!("Healed polling rate: toggled {alt_hz}Hz -> {saved_hz}Hz.");
+    Ok(FixNowOutcome::Fixed { alt_hz, saved_hz })
+}
+
+fn cmd_fix_now(args: &[String]) -> Result<(), String> {
+    let mut force = false;
+    let mut dry_run = false;
+
+    for arg in args {
+        match arg.as_str() {
+            "--force" => force = true,
+            "--dry-run" => dry_run = true,
+            other => return Err(format!("unknown flag for fix-now: {other}")),
+        }
+    }
+
+    match run_fix_now_direct(force, dry_run)? {
+        FixNowOutcome::Fixed { alt_hz, saved_hz } => {
+            println!("Restored polling rate to {saved_hz} Hz (toggled via {alt_hz} Hz).");
+        }
+        FixNowOutcome::DryRun {
+            dongle_fw,
+            alt_hz,
+            saved_hz,
+        } => {
+            println!(
+                "[DRY-RUN] Would restore polling rate on dongle FW {dongle_fw} to {saved_hz} Hz (toggled via {alt_hz} Hz); no write sent."
+            );
+        }
+        FixNowOutcome::AlreadyFixed { dongle_fw } => {
+            println!(
+                "Dongle FW {dongle_fw} is already fixed (>= 1.0.11); skipping fix (use --force to override)."
+            );
+        }
+    }
     Ok(())
 }
 
 fn cmd_install(args: &[String]) -> Result<(), String> {
-    let mut no_keepalive = false;
-    let mut idle_secs = GuardConfig::default().idle_gate_secs;
+    let mut persisted = config_file::read_config();
 
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
-            "--no-keepalive" => no_keepalive = true,
-            "--idle-secs" => idle_secs = parse_u64_arg(args, &mut i, "--idle-secs")?,
+            "--no-keepalive" => persisted.no_keepalive = true,
+            "--idle-secs" => persisted.idle_gate_secs = parse_u64_arg(args, &mut i, "--idle-secs")?,
             other => return Err(format!("unknown flag for install: {other}")),
         }
         i += 1;
     }
 
-    let msg = platform::install_autostart(no_keepalive, idle_secs)?;
+    config_file::write_config(&persisted)?;
+    let msg = platform::install_autostart(persisted.no_keepalive, persisted.idle_gate_secs)?;
     println!("{msg}");
     Ok(())
 }

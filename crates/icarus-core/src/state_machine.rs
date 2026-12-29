@@ -146,6 +146,105 @@ impl GuardStateMachine {
         &self.config
     }
 
+    pub fn update_config(&mut self, cfg: GuardConfig) {
+        self.config = cfg;
+        let mut ignored = Vec::new();
+        self.recompute_mode(&mut ignored);
+    }
+
+    pub fn trigger_manual_fix(&mut self, now_ms: u64) -> Vec<Action> {
+        let mut actions = Vec::new();
+
+        if !self.dongle_present {
+            actions.push(Action::Log {
+                level: LogLevel::Warn,
+                message: "manual fix skipped: dongle is not connected".to_string(),
+            });
+            return actions;
+        }
+
+        if self.in_write_backoff(now_ms) {
+            actions.push(Action::Log {
+                level: LogLevel::Info,
+                message: "deferring manual fix due to active foreign write backoff".to_string(),
+            });
+            return actions;
+        }
+
+        if !self.config.force {
+            match self.dongle_fw {
+                Some(fw) if fw.is_affected() => {}
+                Some(fw) if fw.is_fixed() => {
+                    actions.push(Action::Log {
+                        level: LogLevel::Info,
+                        message: format!(
+                            "skipping manual fix: dongle FW {fw} is already fixed (>= 1.0.11)"
+                        ),
+                    });
+                    return actions;
+                }
+                Some(fw) => {
+                    actions.push(Action::Log {
+                        level: LogLevel::Warn,
+                        message: format!(
+                            "skipping manual fix: unknown dongle FW {fw} (use --force to override)"
+                        ),
+                    });
+                    return actions;
+                }
+                None => {
+                    self.pending_heal_reason = Some("manual");
+                    actions.push(Action::Log {
+                        level: LogLevel::Info,
+                        message: "manual fix waiting for dongle FW before toggling polling rate"
+                            .to_string(),
+                    });
+                    actions.push(Action::SendQueryDongleFw);
+                    if self.saved_rate_idx.is_none() {
+                        actions.push(Action::SendQueryMouseStatus);
+                    }
+                    return actions;
+                }
+            }
+        }
+
+        let Some(saved_rate) = self.saved_rate_idx else {
+            self.pending_heal_reason = Some("manual");
+            actions.push(Action::Log {
+                level: LogLevel::Info,
+                message: "manual fix waiting for mouse status before toggling polling rate"
+                    .to_string(),
+            });
+            actions.push(Action::SendQueryMouseStatus);
+            return actions;
+        };
+
+        if !self.mouse_online {
+            actions.push(Action::Log {
+                level: LogLevel::Warn,
+                message: "manual fix skipped: mouse is offline".to_string(),
+            });
+            return actions;
+        }
+
+        if saved_rate > 3 {
+            actions.push(Action::Log {
+                level: LogLevel::Warn,
+                message: format!("skipping manual fix: invalid saved_rate_idx={saved_rate}"),
+            });
+            return actions;
+        }
+
+        actions.push(Action::SendHealToggle {
+            alt_rate: alt_rate_for(saved_rate),
+            saved_rate,
+            delay_ms: self.config.heal_toggle_delay_ms,
+            dry_run: self.config.dry_run,
+            reason: "manual",
+        });
+        actions
+    }
+
     pub fn guard_mode(&self) -> GuardMode {
         self.guard_mode
     }
@@ -887,5 +986,100 @@ mod tests {
         let heal = sm.on_rx_packet(&make_mouse_status(10, 0x10, true, 3), 6_100, true);
         assert!(heal.iter().any(|a| matches!(a, Action::SendHealToggle { .. })));
         assert!(sm.on_tick(30_000, false).is_empty());
+    }
+
+    #[test]
+    fn update_config_preserves_state_and_recomputes_mode() {
+        let mut sm = GuardStateMachine::new(GuardConfig::default());
+        let _ = sm.on_dongle_connected(0);
+        let _ = sm.on_rx_packet(&make_dongle_fw(10, 0x10), 50, true);
+        let _ = sm.on_rx_packet(&make_mouse_status(10, 0x10, true, 3), 100, true);
+        sm.record_heal_executed(100, 1_000, "startup");
+        // Foreign write backoff active until 35_000
+        let _ = sm.on_rx_packet(&[0x06, 0x13, 0x02, 0x00], 5_000, false);
+        assert!(sm.in_write_backoff(20_000));
+
+        let new_cfg = GuardConfig {
+            no_keepalive: true,
+            idle_gate_secs: 600,
+            keepalive_interval_secs: 10,
+            ..Default::default()
+        };
+        sm.update_config(new_cfg);
+
+        assert_eq!(sm.dongle_fw().map(|v| v.to_string()).as_deref(), Some("1.0.10"));
+        assert_eq!(sm.mouse_fw().map(|v| v.to_string()).as_deref(), Some("1.0.10"));
+        assert_eq!(sm.saved_rate_idx(), Some(3));
+        assert!(sm.in_write_backoff(20_000));
+        assert_eq!(sm.guard_mode(), GuardMode::ActiveFull);
+        assert!(sm.config().no_keepalive);
+        assert_eq!(sm.config().idle_gate_secs, 600);
+        assert_eq!(sm.config().keepalive_interval_secs, 10);
+
+        let snap = sm.snapshot(123, 36_000, 2_000, "test");
+        assert_eq!(snap.total_heals, 1);
+        assert_eq!(snap.state, "AUTO_HEAL_ONLY");
+
+        // Enabling force recomputes mode to ActiveFull even for fixed FW.
+        let mut sm_fixed = GuardStateMachine::new(GuardConfig::default());
+        let _ = sm_fixed.on_dongle_connected(0);
+        let _ = sm_fixed.on_rx_packet(&make_dongle_fw(11, 0x10), 10, true);
+        let _ = sm_fixed.on_rx_packet(&make_mouse_status(11, 0x10, true, 3), 20, true);
+        assert_eq!(sm_fixed.guard_mode(), GuardMode::PassiveFixed);
+
+        let force_cfg = GuardConfig {
+            force: true,
+            ..Default::default()
+        };
+        sm_fixed.update_config(force_cfg);
+        assert_eq!(sm_fixed.guard_mode(), GuardMode::ActiveFull);
+    }
+
+    #[test]
+    fn trigger_manual_fix_respects_fw_backoff_and_queries_when_unknown() {
+        // Dongle disconnected -> warns, no write
+        let mut sm = GuardStateMachine::new(GuardConfig::default());
+        let a = sm.trigger_manual_fix(100);
+        assert!(!a.iter().any(|x| matches!(x, Action::SendHealToggle { .. })));
+
+        // Dongle connected, saved_rate unknown -> queries 06 05 first, then heals as "manual"
+        let _ = sm.on_dongle_connected(0);
+        let _ = sm.on_rx_packet(&make_dongle_fw(10, 0x10), 50, true);
+        let _ = sm.on_rx_packet(&make_bs20_beacon(false), 60, true);
+        let q = sm.trigger_manual_fix(500);
+        assert!(q.contains(&Action::SendQueryMouseStatus));
+        assert!(!q.iter().any(|x| matches!(x, Action::SendHealToggle { .. })));
+        let h = sm.on_rx_packet(&make_mouse_status(10, 0x10, true, 3), 600, true);
+        assert!(h.contains(&Action::SendHealToggle {
+            alt_rate: 2,
+            saved_rate: 3,
+            delay_ms: 50,
+            dry_run: false,
+            reason: "manual",
+        }));
+        sm.record_heal_executed(600, 1_000, "manual");
+
+        // Immediate second manual fix bypasses automatic 60s cooldown
+        let h2 = sm.trigger_manual_fix(1_000);
+        assert!(h2.contains(&Action::SendHealToggle {
+            alt_rate: 2,
+            saved_rate: 3,
+            delay_ms: 50,
+            dry_run: false,
+            reason: "manual",
+        }));
+
+        // Respects foreign write backoff
+        let _ = sm.on_rx_packet(&[0x06, 0x13, 0x02, 0x00], 2_000, false);
+        let deferred = sm.trigger_manual_fix(5_000);
+        assert!(!deferred.iter().any(|x| matches!(x, Action::SendHealToggle { .. })));
+
+        // Respects fixed dongle FW unless force=true
+        let mut sm_fixed = GuardStateMachine::new(GuardConfig::default());
+        let _ = sm_fixed.on_dongle_connected(0);
+        let _ = sm_fixed.on_rx_packet(&make_dongle_fw(11, 0x10), 10, true);
+        let _ = sm_fixed.on_rx_packet(&make_mouse_status(11, 0x10, true, 3), 20, true);
+        let blocked = sm_fixed.trigger_manual_fix(100);
+        assert!(!blocked.iter().any(|x| matches!(x, Action::SendHealToggle { .. })));
     }
 }

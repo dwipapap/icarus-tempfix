@@ -1,14 +1,15 @@
-use crate::status_file;
+use crate::config_file;
+use icarus_core::PersistedConfig;
+use std::ffi::c_void;
 use std::fs::{self, File};
 use std::io::Write;
 use std::mem::size_of;
 use std::path::{Path, PathBuf};
 use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
-use std::ffi::c_void;
 use windows_sys::Win32::Foundation::{
-    CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, ERROR_SUCCESS, HANDLE,
-    STILL_ACTIVE, WAIT_OBJECT_0,
+    CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, ERROR_SUCCESS, HANDLE, STILL_ACTIVE,
+    WAIT_OBJECT_0,
 };
 use windows_sys::Win32::System::Console::{
     AttachConsole, SetConsoleCtrlHandler, ATTACH_PARENT_PROCESS,
@@ -27,19 +28,20 @@ use windows_sys::Win32::System::Threading::{
 };
 use windows_sys::Win32::System::WindowsProgramming::QueryUnbiasedInterruptTime;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
-use windows_sys::Win32::UI::WindowsAndMessaging::{
-    MessageBoxW, IDYES, MB_ICONERROR, MB_ICONINFORMATION, MB_ICONQUESTION, MB_OK, MB_YESNO,
-};
 
 const RUN_KEY_PATH: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 const RUN_VALUE_NAME: &str = "PressPlayIcarusTempfix";
 const MUTEX_NAME: &str = "Local\\PressPlayIcarusTempfix";
 const STOP_EVENT_NAME: &str = "Local\\PressPlayIcarusTempfixStop";
+const RELOAD_EVENT_NAME: &str = "Local\\PressPlayIcarusTempfixReload";
+const FIX_NOW_EVENT_NAME: &str = "Local\\PressPlayIcarusTempfixFixNow";
 
 static STOP_FLAG_PTR: AtomicPtr<AtomicBool> = AtomicPtr::new(null_mut());
 static STOP_EVENT_HANDLE: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
+static RELOAD_EVENT_HANDLE: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
+static FIX_NOW_EVENT_HANDLE: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
 
-fn to_wide(s: &str) -> Vec<u16> {
+pub(crate) fn to_wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
@@ -62,12 +64,24 @@ pub fn install_signal_handler(stop_flag: &'static AtomicBool) {
     }
 }
 
-pub fn is_stop_event_signaled() -> bool {
-    let handle = STOP_EVENT_HANDLE.load(Ordering::Acquire);
+fn is_event_signaled(slot: &AtomicPtr<c_void>) -> bool {
+    let handle = slot.load(Ordering::Acquire);
     if handle.is_null() {
         return false;
     }
     unsafe { WaitForSingleObject(handle, 0) == WAIT_OBJECT_0 }
+}
+
+pub fn is_stop_event_signaled() -> bool {
+    is_event_signaled(&STOP_EVENT_HANDLE)
+}
+
+pub fn is_reload_event_signaled() -> bool {
+    is_event_signaled(&RELOAD_EVENT_HANDLE)
+}
+
+pub fn is_fix_now_event_signaled() -> bool {
+    is_event_signaled(&FIX_NOW_EVENT_HANDLE)
 }
 
 pub fn attach_parent_console() {
@@ -151,6 +165,10 @@ pub fn runtime_dir() -> PathBuf {
     base.join("PressPlay").join("icarus-tempfix")
 }
 
+pub fn config_dir() -> PathBuf {
+    runtime_dir()
+}
+
 fn installed_bin_path() -> PathBuf {
     runtime_dir().join("icarus-tempfix.exe")
 }
@@ -158,6 +176,8 @@ fn installed_bin_path() -> PathBuf {
 pub struct SingleInstanceGuard {
     handle: HANDLE,
     stop_event: HANDLE,
+    reload_event: HANDLE,
+    fix_now_event: HANDLE,
 }
 
 impl SingleInstanceGuard {
@@ -184,27 +204,54 @@ impl SingleInstanceGuard {
             STOP_EVENT_HANDLE.store(stop_event, Ordering::Release);
         }
 
+        let reload_name = to_wide(RELOAD_EVENT_NAME);
+        let reload_event = unsafe { CreateEventW(null(), 0, 0, reload_name.as_ptr()) };
+        if !reload_event.is_null() {
+            unsafe {
+                let _ = ResetEvent(reload_event);
+            }
+            RELOAD_EVENT_HANDLE.store(reload_event, Ordering::Release);
+        }
+
+        let fix_now_name = to_wide(FIX_NOW_EVENT_NAME);
+        let fix_now_event = unsafe { CreateEventW(null(), 0, 0, fix_now_name.as_ptr()) };
+        if !fix_now_event.is_null() {
+            unsafe {
+                let _ = ResetEvent(fix_now_event);
+            }
+            FIX_NOW_EVENT_HANDLE.store(fix_now_event, Ordering::Release);
+        }
+
         let dir = runtime_dir();
         let _ = fs::create_dir_all(&dir);
         if let Ok(mut pf) = File::create(dir.join("icarus-tempfix.pid")) {
             let _ = writeln!(pf, "{}", std::process::id());
         }
 
-        Ok(Self { handle, stop_event })
+        Ok(Self {
+            handle,
+            stop_event,
+            reload_event,
+            fix_now_event,
+        })
     }
 }
 
 impl Drop for SingleInstanceGuard {
     fn drop(&mut self) {
         STOP_EVENT_HANDLE.store(null_mut(), Ordering::Release);
-        if !self.stop_event.is_null() {
-            unsafe {
-                CloseHandle(self.stop_event);
-            }
-        }
-        if !self.handle.is_null() {
-            unsafe {
-                CloseHandle(self.handle);
+        RELOAD_EVENT_HANDLE.store(null_mut(), Ordering::Release);
+        FIX_NOW_EVENT_HANDLE.store(null_mut(), Ordering::Release);
+        for h in [
+            self.fix_now_event,
+            self.reload_event,
+            self.stop_event,
+            self.handle,
+        ] {
+            if !h.is_null() {
+                unsafe {
+                    CloseHandle(h);
+                }
             }
         }
     }
@@ -226,13 +273,10 @@ pub fn is_pid_alive(pid: u32) -> bool {
     }
 }
 
-fn stop_running_daemon() {
-    let pid = crate::platform::read_pid_file().filter(|&p| p != 0 && p != std::process::id());
-
-    // Signal the named stop event first so the daemon exits cleanly between HID operations.
-    let stop_event_signaled = unsafe {
-        let stop_name = to_wide(STOP_EVENT_NAME);
-        let ev = OpenEventW(EVENT_MODIFY_STATE, 0, stop_name.as_ptr());
+fn signal_named_event(event_name: &str) -> bool {
+    unsafe {
+        let wide = to_wide(event_name);
+        let ev = OpenEventW(EVENT_MODIFY_STATE, 0, wide.as_ptr());
         if !ev.is_null() {
             let ok = SetEvent(ev) != 0;
             CloseHandle(ev);
@@ -240,7 +284,39 @@ fn stop_running_daemon() {
         } else {
             false
         }
-    };
+    }
+}
+
+pub fn signal_reload_daemon() -> bool {
+    signal_named_event(RELOAD_EVENT_NAME)
+}
+
+pub fn signal_fix_now_daemon() -> bool {
+    signal_named_event(FIX_NOW_EVENT_NAME)
+}
+
+pub fn is_daemon_running() -> bool {
+    if let Some(pid) = crate::platform::read_pid_file() {
+        if is_pid_alive(pid) {
+            return true;
+        }
+    }
+    unsafe {
+        let wide = to_wide(STOP_EVENT_NAME);
+        let ev = OpenEventW(EVENT_MODIFY_STATE, 0, wide.as_ptr());
+        if !ev.is_null() {
+            CloseHandle(ev);
+            return true;
+        }
+    }
+    false
+}
+
+fn stop_running_daemon() {
+    let pid = crate::platform::read_pid_file().filter(|&p| p != 0 && p != std::process::id());
+
+    // Signal the named stop event first so the daemon exits cleanly between HID operations.
+    let stop_event_signaled = signal_named_event(STOP_EVENT_NAME);
 
     if let Some(pid) = pid {
         unsafe {
@@ -263,14 +339,11 @@ fn stop_running_daemon() {
     }
 }
 
-fn is_installed() -> bool {
-    if has_run_key() {
-        return true;
-    }
-    installed_bin_path().exists()
+pub fn is_installed() -> bool {
+    is_autostart_enabled() || installed_bin_path().exists()
 }
 
-fn has_run_key() -> bool {
+pub fn is_autostart_enabled() -> bool {
     unsafe {
         let subkey = to_wide(RUN_KEY_PATH);
         let value = to_wide(RUN_VALUE_NAME);
@@ -344,11 +417,19 @@ fn delete_run_key() {
     }
 }
 
-fn spawn_background_daemon(exe: &Path, no_keepalive: bool, idle_secs: u64) -> Result<(), String> {
-    let mut cmdline = format!("\"{}\" run --idle-secs {idle_secs}", exe.display());
-    if no_keepalive {
-        cmdline.push_str(" --no-keepalive");
+pub fn set_autostart_enabled(enabled: bool) -> Result<(), String> {
+    if enabled {
+        let bin_path = installed_bin_path();
+        let run_cmd = format!("\"{}\" run", bin_path.display());
+        set_run_key(&run_cmd)
+    } else {
+        delete_run_key();
+        Ok(())
     }
+}
+
+fn spawn_background_daemon(exe: &Path) -> Result<(), String> {
+    let cmdline = format!("\"{}\" run", exe.display());
     let mut cmd_wide = to_wide(&cmdline);
 
     unsafe {
@@ -371,10 +452,7 @@ fn spawn_background_daemon(exe: &Path, no_keepalive: bool, idle_secs: u64) -> Re
             &mut pi,
         );
         if ok == 0 {
-            return Err(format!(
-                "CreateProcessW failed (error {})",
-                GetLastError()
-            ));
+            return Err(format!("CreateProcessW failed (error {})", GetLastError()));
         }
         CloseHandle(pi.hThread);
         CloseHandle(pi.hProcess);
@@ -385,7 +463,7 @@ fn spawn_background_daemon(exe: &Path, no_keepalive: bool, idle_secs: u64) -> Re
 fn schedule_delayed_delete(bin_path: &Path) {
     let comspec = std::env::var("COMSPEC").unwrap_or_else(|_| "cmd.exe".to_string());
     let cleanup = format!(
-        "\"{comspec}\" /C \"ping 127.0.0.1 -n 3 > nul & del /F /Q \"{}\"\"" ,
+        "\"{comspec}\" /C \"ping 127.0.0.1 -n 3 > nul & del /F /Q \"{}\"\"",
         bin_path.display()
     );
     let mut cmd_wide = to_wide(&cleanup);
@@ -412,7 +490,7 @@ fn schedule_delayed_delete(bin_path: &Path) {
     }
 }
 
-pub fn install_autostart(no_keepalive: bool, idle_secs: u64) -> Result<String, String> {
+pub fn ensure_installed_and_running(autostart: bool, cfg: &PersistedConfig) -> Result<(), String> {
     let current_exe =
         std::env::current_exe().map_err(|e| format!("failed to get current exe path: {e}"))?;
     let bin_path = installed_bin_path();
@@ -421,9 +499,11 @@ pub fn install_autostart(no_keepalive: bool, idle_secs: u64) -> Result<String, S
             .map_err(|e| format!("failed to create {}: {e}", parent.display()))?;
     }
 
-    stop_running_daemon();
+    config_file::write_config(cfg)?;
 
-    if current_exe != bin_path {
+    let need_copy = current_exe != bin_path;
+    if need_copy {
+        stop_running_daemon();
         let mut last_err = None;
         for _ in 0..5 {
             match fs::copy(&current_exe, &bin_path) {
@@ -442,16 +522,29 @@ pub fn install_autostart(no_keepalive: bool, idle_secs: u64) -> Result<String, S
         }
     }
 
-    let mut run_cmd = format!("\"{}\" run --idle-secs {idle_secs}", bin_path.display());
-    if no_keepalive {
-        run_cmd.push_str(" --no-keepalive");
-    }
-    set_run_key(&run_cmd)?;
-    spawn_background_daemon(&bin_path, no_keepalive, idle_secs)?;
+    set_autostart_enabled(autostart)?;
 
+    if !need_copy && is_daemon_running() {
+        if !signal_reload_daemon() {
+            stop_running_daemon();
+            spawn_background_daemon(&bin_path)?;
+        }
+    } else {
+        spawn_background_daemon(&bin_path)?;
+    }
+
+    Ok(())
+}
+
+pub fn install_autostart(no_keepalive: bool, idle_secs: u64) -> Result<String, String> {
+    let mut cfg = config_file::read_config();
+    cfg.no_keepalive = no_keepalive;
+    cfg.idle_gate_secs = idle_secs;
+    ensure_installed_and_running(true, &cfg)?;
     Ok(format!(
-        "Installed to {}\nAdded HKCU\\...\\Run startup entry and started background daemon.",
-        bin_path.display()
+        "Installed to {}\nSaved config to {}\nAdded HKCU\\...\\Run startup entry and started background service.",
+        installed_bin_path().display(),
+        config_file::config_path().display()
     ))
 }
 
@@ -459,6 +552,7 @@ pub fn uninstall_autostart() -> Result<String, String> {
     stop_running_daemon();
     delete_run_key();
     crate::platform::remove_runtime_files();
+    config_file::remove_config();
 
     let bin_path = installed_bin_path();
     let mut delayed_delete = false;
@@ -488,106 +582,11 @@ pub fn uninstall_autostart() -> Result<String, String> {
 
     if delayed_delete {
         Ok(format!(
-            "Uninstalled icarus-tempfix, stopped background daemon, and removed startup entry.\n{} is in use and scheduled for deletion after exit.",
+            "Uninstalled icarus-tempfix, stopped background service, and removed startup entry.\n{} is in use and scheduled for deletion after exit.",
             bin_path.display()
         ))
     } else {
-        Ok("Uninstalled icarus-tempfix, stopped background daemon, and removed startup entry."
+        Ok("Uninstalled icarus-tempfix, stopped background service, and removed startup entry."
             .to_string())
     }
-}
-
-fn msg_box(title: &str, body: &str, flags: u32) -> i32 {
-    let title_w = to_wide(title);
-    let body_w = to_wide(body);
-    unsafe { MessageBoxW(null_mut(), body_w.as_ptr(), title_w.as_ptr(), flags) }
-}
-
-pub fn run_windows_wizard() {
-    const TITLE: &str = "Press Play Icarus V2 NearLink Fix";
-
-    if !is_installed() {
-        let prompt = "Press Play Icarus V2 NearLink Fix\n\n\
-Pasang agar berjalan otomatis diam-diam di background saat Windows menyala?\n\
-(Mode hemat baterai: idle gate 3 menit + auto-heal bangun sleep)";
-        let choice = msg_box(TITLE, prompt, MB_YESNO | MB_ICONQUESTION);
-        if choice == IDYES {
-            match install_autostart(false, 180) {
-                Ok(_) => {
-                    let _ = msg_box(
-                        TITLE,
-                        "Berhasil dipasang dan sedang berjalan di background!\n\n\
-Klik dua kali lagi file ini kapan saja untuk melihat status atau uninstall.",
-                        MB_OK | MB_ICONINFORMATION,
-                    );
-                }
-                Err(err) => {
-                    let _ = msg_box(
-                        TITLE,
-                        &format!("Gagal memasang:\n{err}"),
-                        MB_OK | MB_ICONERROR,
-                    );
-                }
-            }
-        }
-        return;
-    }
-
-    let summary = build_wizard_status_text();
-    let prompt = format!(
-        "{summary}\n\nKlik YES jika ingin UNINSTALL & hapus dari startup, atau NO untuk tutup."
-    );
-    let choice = msg_box(TITLE, &prompt, MB_YESNO | MB_ICONINFORMATION);
-    if choice == IDYES {
-        match uninstall_autostart() {
-            Ok(_) => {
-                let _ = msg_box(
-                    TITLE,
-                    "Berhasil di-uninstall dan dihapus dari startup Windows.",
-                    MB_OK | MB_ICONINFORMATION,
-                );
-            }
-            Err(err) => {
-                let _ = msg_box(
-                    TITLE,
-                    &format!("Gagal uninstall:\n{err}"),
-                    MB_OK | MB_ICONERROR,
-                );
-            }
-        }
-    }
-}
-
-fn build_wizard_status_text() -> String {
-    let running = crate::platform::read_pid_file()
-        .map(is_pid_alive)
-        .unwrap_or(false);
-
-    if let Some(snap) = status_file::read_status() {
-        let state = if running {
-            snap.state.as_str()
-        } else {
-            "STOPPED"
-        };
-        let dfw = snap.dongle_fw.as_deref().unwrap_or("unknown");
-        let mfw = snap.mouse_fw.as_deref().unwrap_or("offline");
-        let rate = snap
-            .saved_rate_hz
-            .map(|h| format!("{h} Hz"))
-            .unwrap_or_else(|| "-".to_string());
-        let batt = snap
-            .battery_pct
-            .map(|b| format!("{b}%"))
-            .unwrap_or_else(|| "-".to_string());
-        return format!(
-            "Status: {state}\nDongle FW: {dfw} | Mouse FW: {mfw}\nBattery: {batt} | Rate: {rate}\nAuto-heals: {}",
-            snap.total_heals
-        );
-    }
-
-    let probe = crate::probe_dongle_readonly();
-    let state = if running { "RUNNING" } else { "STOPPED" };
-    let dfw = probe.dongle_fw.as_deref().unwrap_or("not detected");
-    let mfw = probe.mouse_fw.as_deref().unwrap_or("offline");
-    format!("Status: {state}\nDongle FW: {dfw} | Mouse FW: {mfw}\nAuto-heals: 0")
 }
