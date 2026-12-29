@@ -912,7 +912,7 @@ unsafe extern "system" fn wnd_proc(
         WM_CTLCOLORSTATIC => {
             let hdc = wparam as HDC;
             let ctrl = lparam as HWND;
-            SetBkMode(hdc, TRANSPARENT);
+            SetBkMode(hdc, TRANSPARENT as i32);
             if !state_ptr.is_null() {
                 if let Ok(st) = (*state_ptr).try_borrow() {
                     if ctrl == st.lbl_std_desc || ctrl == st.lbl_eco_desc {

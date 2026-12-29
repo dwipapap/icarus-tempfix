@@ -117,6 +117,7 @@ impl DongleHandle {
 }
 
 fn select_dongle_info<'a>(devices: impl Iterator<Item = &'a DeviceInfo>) -> Option<&'a DeviceInfo> {
+    #[allow(unused_mut)]
     let mut fallback: Option<&'a DeviceInfo> = None;
 
     for info in devices {
