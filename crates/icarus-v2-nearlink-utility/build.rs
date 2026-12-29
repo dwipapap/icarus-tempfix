@@ -54,8 +54,8 @@ fn main() {
         );
         res.set("CompanyName", "Press Play Indonesia");
         res.set("LegalCopyright", "Copyright © 2026 Press Play Indonesia");
-        res.set("OriginalFilename", "icarus-tempfix.exe");
-        res.set("InternalName", "icarus-tempfix");
+        res.set("OriginalFilename", "icarus-v2-nearlink-utility.exe");
+        res.set("InternalName", "icarus-v2-nearlink-utility");
         res.set("FileVersion", env!("CARGO_PKG_VERSION"));
         res.set("ProductVersion", env!("CARGO_PKG_VERSION"));
         // Write manifest to a file so winresource emits `1 24 "path"` directly;
@@ -64,7 +64,7 @@ fn main() {
         let out_dir = std::path::PathBuf::from(
             std::env::var_os("OUT_DIR").expect("OUT_DIR must be set by Cargo"),
         );
-        let manifest_path = out_dir.join("icarus-tempfix.manifest");
+        let manifest_path = out_dir.join("icarus-v2-nearlink-utility.manifest");
         if let Err(err) = std::fs::write(&manifest_path, MANIFEST_XML) {
             println!("cargo:warning=failed to write Windows manifest file: {err}");
         } else {

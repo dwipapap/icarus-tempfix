@@ -17,17 +17,17 @@ Official cross-OS (Windows 10/11, Linux, macOS) user-session utility fixing the 
 ## Usage
 
 ### Windows (Settings Window or CLI)
-- **Double-click `icarus-tempfix.exe`**: No black console window! Opens the native **Press Play — Icarus V2 NearLink Utility** settings window (Bahasa Indonesia Formal, DPI-aware, single-instance):
+- **Double-click `icarus-v2-nearlink-utility.exe`**: No black console window! Opens the native **Press Play — Icarus V2 NearLink Utility** settings window (Bahasa Indonesia Formal, DPI-aware, single-instance):
   - Live device status (service, dongle FW, mouse connection/battery/polling rate) refreshed every 2 seconds
   - Choose performance mode (**Standar** or **Hemat Baterai**), idle timeout (`1 / 3 / 5 / 10 / 15` minutes), and Windows startup toggle
   - One-click **Pasang & Aktifkan**, **Simpan Pengaturan**, **Fix Sekarang**, and **Hapus Instalasi**
 - **CLI** (PowerShell / CMD):
   ```powershell
-  .\icarus-tempfix.exe status
-  .\icarus-tempfix.exe fix-now
-  .\icarus-tempfix.exe run --dry-run --verbose
-  .\icarus-tempfix.exe install --idle-secs 180
-  .\icarus-tempfix.exe uninstall
+  .\icarus-v2-nearlink-utility.exe status
+  .\icarus-v2-nearlink-utility.exe fix-now
+  .\icarus-v2-nearlink-utility.exe run --dry-run --verbose
+  .\icarus-v2-nearlink-utility.exe install --idle-secs 180
+  .\icarus-v2-nearlink-utility.exe uninstall
   ```
 
 ### Linux (systemd user + Wayland `ext-idle-notify-v1` / `logind`)
@@ -38,31 +38,31 @@ Official cross-OS (Windows 10/11, Linux, macOS) user-session utility fixing the 
    ```
 2. Check status / dry-run:
    ```bash
-   ./icarus-tempfix status
-   ./icarus-tempfix run --dry-run --verbose
+   ./icarus-v2-nearlink-utility status
+   ./icarus-v2-nearlink-utility run --dry-run --verbose
    ```
 3. Install as user service:
    ```bash
-   ./icarus-tempfix install
-   ./icarus-tempfix uninstall
+   ./icarus-v2-nearlink-utility install
+   ./icarus-v2-nearlink-utility uninstall
    ```
 
 ### macOS (LaunchAgent + zero-TCC IOKit `HIDIdleTime`)
 If downloaded from a browser without notarization, remove the quarantine attribute first:
 ```bash
-xattr -d com.apple.quarantine ./icarus-tempfix
-./icarus-tempfix status
-./icarus-tempfix install
-./icarus-tempfix uninstall
+xattr -d com.apple.quarantine ./icarus-v2-nearlink-utility
+./icarus-v2-nearlink-utility status
+./icarus-v2-nearlink-utility install
+./icarus-v2-nearlink-utility uninstall
 ```
 
 ## Configuration (`config.json`)
 
 User settings are persisted in `config.json` (atomically written). Explicit CLI flags passed to `run` always take precedence over `config.json`, which in turn overrides built-in defaults.
 
-- **Windows:** `%LOCALAPPDATA%\PressPlay\icarus-tempfix\config.json`
-- **Linux:** `$XDG_CONFIG_HOME/icarus-tempfix/config.json` (fallback `~/.config/icarus-tempfix/config.json`)
-- **macOS:** `~/Library/Application Support/PressPlay/icarus-tempfix/config.json`
+- **Windows:** `%LOCALAPPDATA%\PressPlay\icarus-v2-nearlink-utility\config.json`
+- **Linux:** `$XDG_CONFIG_HOME/icarus-v2-nearlink-utility/config.json` (fallback `~/.config/icarus-v2-nearlink-utility/config.json`)
+- **macOS:** `~/Library/Application Support/PressPlay/icarus-v2-nearlink-utility/config.json`
 
 ```json
 {
@@ -72,7 +72,7 @@ User settings are persisted in `config.json` (atomically written). Explicit CLI 
 }
 ```
 
-On Windows, the `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\PressPlayIcarusTempfix` startup entry stays flag-free (`"<exe>" run`), reading settings from `config.json` and reloading live when updated from the Settings window.
+On Windows, the `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\PressPlayIcarusV2NearLinkUtility` startup entry stays flag-free (`"<exe>" run`), reading settings from `config.json` and reloading live when updated from the Settings window.
 
 ## CLI Commands & Flags
 

@@ -30,11 +30,11 @@ use windows_sys::Win32::System::WindowsProgramming::QueryUnbiasedInterruptTime;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
 
 const RUN_KEY_PATH: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
-const RUN_VALUE_NAME: &str = "PressPlayIcarusTempfix";
-const MUTEX_NAME: &str = "Local\\PressPlayIcarusTempfix";
-const STOP_EVENT_NAME: &str = "Local\\PressPlayIcarusTempfixStop";
-const RELOAD_EVENT_NAME: &str = "Local\\PressPlayIcarusTempfixReload";
-const FIX_NOW_EVENT_NAME: &str = "Local\\PressPlayIcarusTempfixFixNow";
+const RUN_VALUE_NAME: &str = "PressPlayIcarusV2NearLinkUtility";
+const MUTEX_NAME: &str = "Local\\PressPlayIcarusV2NearLinkUtility";
+const STOP_EVENT_NAME: &str = "Local\\PressPlayIcarusV2NearLinkUtilityStop";
+const RELOAD_EVENT_NAME: &str = "Local\\PressPlayIcarusV2NearLinkUtilityReload";
+const FIX_NOW_EVENT_NAME: &str = "Local\\PressPlayIcarusV2NearLinkUtilityFixNow";
 
 static STOP_FLAG_PTR: AtomicPtr<AtomicBool> = AtomicPtr::new(null_mut());
 static STOP_EVENT_HANDLE: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
@@ -162,7 +162,7 @@ pub fn runtime_dir() -> PathBuf {
     let base = std::env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
         .unwrap_or_else(std::env::temp_dir);
-    base.join("PressPlay").join("icarus-tempfix")
+    base.join("PressPlay").join("icarus-v2-nearlink-utility")
 }
 
 pub fn config_dir() -> PathBuf {
@@ -170,7 +170,7 @@ pub fn config_dir() -> PathBuf {
 }
 
 fn installed_bin_path() -> PathBuf {
-    runtime_dir().join("icarus-tempfix.exe")
+    runtime_dir().join("icarus-v2-nearlink-utility.exe")
 }
 
 pub struct SingleInstanceGuard {
@@ -192,7 +192,7 @@ impl SingleInstanceGuard {
             unsafe {
                 CloseHandle(handle);
             }
-            return Err("another instance of icarus-tempfix is already running".to_string());
+            return Err("another instance of icarus-v2-nearlink-utility is already running".to_string());
         }
 
         let stop_name = to_wide(STOP_EVENT_NAME);
@@ -224,7 +224,7 @@ impl SingleInstanceGuard {
 
         let dir = runtime_dir();
         let _ = fs::create_dir_all(&dir);
-        if let Ok(mut pf) = File::create(dir.join("icarus-tempfix.pid")) {
+        if let Ok(mut pf) = File::create(dir.join("icarus-v2-nearlink-utility.pid")) {
             let _ = writeln!(pf, "{}", std::process::id());
         }
 
@@ -582,11 +582,11 @@ pub fn uninstall_autostart() -> Result<String, String> {
 
     if delayed_delete {
         Ok(format!(
-            "Uninstalled icarus-tempfix, stopped background service, and removed startup entry.\n{} is in use and scheduled for deletion after exit.",
+            "Uninstalled icarus-v2-nearlink-utility, stopped background service, and removed startup entry.\n{} is in use and scheduled for deletion after exit.",
             bin_path.display()
         ))
     } else {
-        Ok("Uninstalled icarus-tempfix, stopped background service, and removed startup entry."
+        Ok("Uninstalled icarus-v2-nearlink-utility, stopped background service, and removed startup entry."
             .to_string())
     }
 }

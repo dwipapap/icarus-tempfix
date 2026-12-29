@@ -123,11 +123,11 @@ pub fn probe_dongle_readonly() -> ProbeResult {
 
 fn print_help() {
     print!(
-        r#"Press Play — Icarus V2 NearLink Utility (icarus-tempfix {version})
+        r#"Press Play — Icarus V2 NearLink Utility (icarus-v2-nearlink-utility {version})
 Official polling rate stability utility for Press Play Icarus V2 NearLink.
 
 USAGE:
-    icarus-tempfix <COMMAND> [OPTIONS]
+    icarus-v2-nearlink-utility <COMMAND> [OPTIONS]
 
 COMMANDS:
     run         Run the background polling-rate stability service
@@ -200,7 +200,7 @@ fn main() -> ExitCode {
             Ok(())
         }
         "-V" | "--version" | "version" => {
-            println!("icarus-tempfix {}", env!("CARGO_PKG_VERSION"));
+            println!("icarus-v2-nearlink-utility {}", env!("CARGO_PKG_VERSION"));
             Ok(())
         }
         "run" => cmd_run(&args[1..]),
@@ -208,7 +208,7 @@ fn main() -> ExitCode {
         "fix-now" | "heal-once" => cmd_fix_now(&args[1..]),
         "install" => cmd_install(&args[1..]),
         "uninstall" => cmd_uninstall(),
-        other => Err(format!("unknown command: {other}\nRun `icarus-tempfix --help` for usage.")),
+        other => Err(format!("unknown command: {other}\nRun `icarus-v2-nearlink-utility --help` for usage.")),
     };
 
     match result {
@@ -296,7 +296,7 @@ fn cmd_run(args: &[String]) -> Result<(), String> {
         LogLevel::Info,
         verbose,
         &format!(
-            "starting icarus-tempfix v{} (pid={pid}, idle_gate={}s, keepalive={}s, no_keepalive={}, dry_run={}, idle_backend={})",
+            "starting icarus-v2-nearlink-utility v{} (pid={pid}, idle_gate={}s, keepalive={}s, no_keepalive={}, dry_run={}, idle_backend={})",
             env!("CARGO_PKG_VERSION"),
             config.idle_gate_secs,
             config.keepalive_interval_secs,
@@ -455,7 +455,7 @@ fn cmd_run(args: &[String]) -> Result<(), String> {
 
     log_msg(LogLevel::Info, verbose, "shutdown signal received; exiting cleanly");
     status_file::remove_status();
-    let _ = std::fs::remove_file(platform::runtime_dir().join("icarus-tempfix.pid"));
+    let _ = std::fs::remove_file(platform::runtime_dir().join("icarus-v2-nearlink-utility.pid"));
     Ok(())
 }
 

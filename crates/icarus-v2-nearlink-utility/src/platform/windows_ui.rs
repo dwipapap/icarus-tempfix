@@ -36,7 +36,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     WS_MINIMIZEBOX, WS_OVERLAPPED, WS_SYSMENU, WS_TABSTOP, WS_VSCROLL,
 };
 
-const WINDOW_CLASS: &str = "PressPlayIcarusV2UtilityWindow";
+const WINDOW_CLASS: &str = "PressPlayIcarusV2NearLinkUtilityWindow";
 const WINDOW_TITLE: &str = "Press Play — Icarus V2 NearLink Utility";
 const WINDOW_STYLE: u32 = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
 

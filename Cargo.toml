@@ -2,7 +2,7 @@
 resolver = "2"
 members = [
     "crates/icarus-core",
-    "crates/icarus-tempfix",
+    "crates/icarus-v2-nearlink-utility",
 ]
 
 [workspace.package]

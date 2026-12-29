@@ -79,7 +79,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "icarus-tempfix"
+name = "icarus-v2-nearlink-utility"
 version = "0.2.0"
 dependencies = [
  "hidapi",

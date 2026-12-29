@@ -1,5 +1,5 @@
 [package]
-name = "icarus-tempfix"
+name = "icarus-v2-nearlink-utility"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -7,7 +7,7 @@ rust-version.workspace = true
 description = "Official Polling Rate Stability Utility for Press Play Icarus V2 NearLink"
 
 [[bin]]
-name = "icarus-tempfix"
+name = "icarus-v2-nearlink-utility"
 path = "src/main.rs"
 
 [dependencies]

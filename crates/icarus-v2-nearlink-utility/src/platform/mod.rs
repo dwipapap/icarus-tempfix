@@ -119,15 +119,15 @@ pub fn is_pid_alive(pid: u32) -> bool {
 
 #[cfg(target_os = "windows")]
 pub fn read_pid_file() -> Option<u32> {
-    let raw = std::fs::read_to_string(runtime_dir().join("icarus-tempfix.pid")).ok()?;
+    let raw = std::fs::read_to_string(runtime_dir().join("icarus-v2-nearlink-utility.pid")).ok()?;
     raw.trim().parse::<u32>().ok()
 }
 
 pub fn remove_runtime_files() {
     let dir = runtime_dir();
-    let _ = std::fs::remove_file(dir.join("icarus-tempfix.pid"));
+    let _ = std::fs::remove_file(dir.join("icarus-v2-nearlink-utility.pid"));
     let _ = std::fs::remove_file(dir.join("status.json"));
-    let _ = std::fs::remove_file(dir.join("icarus-tempfix.lock"));
+    let _ = std::fs::remove_file(dir.join("icarus-v2-nearlink-utility.lock"));
 }
 
 pub fn install_autostart(no_keepalive: bool, idle_secs: u64) -> Result<String, String> {

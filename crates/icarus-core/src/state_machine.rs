@@ -629,7 +629,7 @@ impl GuardStateMachine {
             self.fixed_notice_logged = true;
             actions.push(Action::Log {
                 level: LogLevel::Info,
-                message: "Both mouse and dongle firmware are >= 1.0.11 (fixed). Entering passive mode; you can safely run `icarus-tempfix uninstall`."
+                message: "Both mouse and dongle firmware are >= 1.0.11 (fixed). Entering passive mode; you can safely run `icarus-v2-nearlink-utility uninstall`."
                     .to_string(),
             });
         }

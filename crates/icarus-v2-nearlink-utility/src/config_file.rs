@@ -60,7 +60,7 @@ mod tests {
             .unwrap_or_default()
             .as_nanos();
         std::env::temp_dir()
-            .join(format!("icarus-tempfix-cfg-test-{tag}-{}-{nanos}", std::process::id()))
+            .join(format!("icarus-v2-nearlink-utility-cfg-test-{tag}-{}-{nanos}", std::process::id()))
             .join("config.json")
     }
 

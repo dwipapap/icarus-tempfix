@@ -203,11 +203,11 @@ fn home_dir() -> PathBuf {
 }
 
 pub fn runtime_dir() -> PathBuf {
-    home_dir().join("Library/Caches/PressPlay/icarus-tempfix")
+    home_dir().join("Library/Caches/PressPlay/icarus-v2-nearlink-utility")
 }
 
 pub fn config_dir() -> PathBuf {
-    home_dir().join("Library/Application Support/PressPlay/icarus-tempfix")
+    home_dir().join("Library/Application Support/PressPlay/icarus-v2-nearlink-utility")
 }
 
 pub struct SingleInstanceGuard {
@@ -219,7 +219,7 @@ impl SingleInstanceGuard {
         let dir = runtime_dir();
         fs::create_dir_all(&dir)
             .map_err(|e| format!("failed to create runtime dir {}: {e}", dir.display()))?;
-        let lock_path = dir.join("icarus-tempfix.lock");
+        let lock_path = dir.join("icarus-v2-nearlink-utility.lock");
         let file = OpenOptions::new()
             .create(true)
             .read(true)
@@ -230,10 +230,10 @@ impl SingleInstanceGuard {
 
         let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
         if rc != 0 {
-            return Err("another instance of icarus-tempfix is already running".to_string());
+            return Err("another instance of icarus-v2-nearlink-utility is already running".to_string());
         }
 
-        let pid_path = dir.join("icarus-tempfix.pid");
+        let pid_path = dir.join("icarus-v2-nearlink-utility.pid");
         if let Ok(mut pf) = File::create(&pid_path) {
             let _ = writeln!(pf, "{}", std::process::id());
         }
@@ -257,11 +257,11 @@ pub fn is_pid_alive(pid: u32) -> bool {
 }
 
 fn installed_bin_path() -> PathBuf {
-    home_dir().join(".local/bin/icarus-tempfix")
+    home_dir().join(".local/bin/icarus-v2-nearlink-utility")
 }
 
 fn launch_agent_plist_path() -> PathBuf {
-    home_dir().join("Library/LaunchAgents/com.pressplay.icarus-tempfix.plist")
+    home_dir().join("Library/LaunchAgents/com.pressplay.icarus-v2-nearlink-utility.plist")
 }
 
 fn xml_escape(s: &str) -> String {
@@ -314,7 +314,7 @@ pub fn install_autostart(no_keepalive: bool, idle_secs: u64) -> Result<String, S
 <plist version=\"1.0\">\n\
 <dict>\n\
     <key>Label</key>\n\
-    <string>com.pressplay.icarus-tempfix</string>\n\
+    <string>com.pressplay.icarus-v2-nearlink-utility</string>\n\
     <key>ProgramArguments</key>\n\
     <array>\n\
         <string>{}</string>\n\
@@ -392,7 +392,7 @@ pub fn uninstall_autostart() -> Result<String, String> {
             .map_err(|e| format!("failed to remove {}: {e}", bin_path.display()))?;
     }
 
-    Ok("Uninstalled icarus-tempfix LaunchAgent, runtime files, and binary.".to_string())
+    Ok("Uninstalled icarus-v2-nearlink-utility LaunchAgent, runtime files, and binary.".to_string())
 }
 
 #[cfg(test)]
